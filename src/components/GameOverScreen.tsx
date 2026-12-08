@@ -1,12 +1,49 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import Link from 'next/link';
 import { motion } from 'motion/react';
 import type { GameApi } from '@/hooks/useGame';
 import { isRematchTable } from '@/engine/types';
+import { isNative, leaveToAppHome } from '@/hooks/native';
+import {
+  NEW_TABLE_HREF,
+  NEW_TABLE_LABEL,
+  REMATCH_PLAY_AGAIN_HINT,
+} from './game-over';
 
 const MEDALS = ['🥇', '🥈', '🥉'];
+
+/** Capacitor does not appear after first paint — no subscription needed. */
+function subscribeNative() {
+  return () => {};
+}
+
+/**
+ * Home create flow. Web: App Router link. iPhone: full assign so WKWebView
+ * unloads the ended table (Next.js Link is often a no-op there).
+ */
+function HomeCreateLink({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  const native = useSyncExternalStore(subscribeNative, isNative, () => false);
+  if (native) {
+    return (
+      <button type="button" className={className} onClick={() => leaveToAppHome(NEW_TABLE_HREF)}>
+        {children}
+      </button>
+    );
+  }
+  return (
+    <Link href={NEW_TABLE_HREF} className={className}>
+      {children}
+    </Link>
+  );
+}
 
 /** Full-screen final standings, shown when the game ends (host or last-player-standing). */
 export function GameOverScreen({ game }: { game: GameApi }) {
@@ -19,6 +56,7 @@ export function GameOverScreen({ game }: { game: GameApi }) {
   const anyTopUps = standings.some((p) => p.topUpsUsed > 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const rematch = isRematchTable(state);
 
   const playAgainClass =
     'w-full rounded-xl bg-emerald-600 px-4 py-3 text-center font-semibold text-white shadow-lg active:scale-95 disabled:opacity-40';
@@ -82,32 +120,33 @@ export function GameOverScreen({ game }: { game: GameApi }) {
           })}
         </div>
 
-        {isRematchTable(state) ? (
-          <div className="flex w-full flex-col items-center gap-2">
-            <button
-              className={playAgainClass}
-              disabled={busy}
-              onClick={async () => {
-                if (busy) return;
-                setBusy(true);
-                setError(null);
-                const err = await game.act('playAgain');
-                if (err) setError(err);
-                setBusy(false);
-              }}
-            >
-              🃏 Play again
-            </button>
-            <p className="text-center text-xs text-white/50">
-              Same table — friends on this link land in the lobby with you
-            </p>
-            {error && <p className="text-center text-sm text-red-400">{error}</p>}
-          </div>
-        ) : (
-          <Link href="/" className={playAgainClass}>
-            🃏 Play again
-          </Link>
-        )}
+        <div className="flex w-full flex-col items-center gap-2">
+          {rematch ? (
+            <>
+              <button
+                className={playAgainClass}
+                disabled={busy}
+                onClick={async () => {
+                  if (busy) return;
+                  setBusy(true);
+                  setError(null);
+                  const err = await game.act('playAgain');
+                  if (err) setError(err);
+                  setBusy(false);
+                }}
+              >
+                🃏 Play again
+              </button>
+              <p className="text-center text-xs text-white/50">{REMATCH_PLAY_AGAIN_HINT}</p>
+            </>
+          ) : (
+            <HomeCreateLink className={playAgainClass}>🃏 Play again</HomeCreateLink>
+          )}
+          {error && <p className="text-center text-sm text-red-400">{error}</p>}
+          <HomeCreateLink className="mt-1 text-center text-sm text-white/50 underline underline-offset-2">
+            {NEW_TABLE_LABEL}
+          </HomeCreateLink>
+        </div>
       </motion.div>
     </main>
   );

@@ -336,3 +336,66 @@ describe('cookie identity and redaction', () => {
     }
   });
 });
+
+describe('hosted rematch who-sits', () => {
+  it('a guest who left cannot rematch; the seated host still can after endGame', async () => {
+    const created = await create({
+      name: 'Host',
+      config: { ante: 1, minBet: 2, enabledVariants: ['holdem'] },
+    });
+    const joinRes = await joinGame(
+      jsonReq(`http://localhost/api/games/${created.gameId}/join`, { name: 'Pat', seat: 1 }),
+      ctx(created.gameId!)
+    );
+    expect(joinRes.status).toBe(200);
+    const guestCookie = cookieFrom(joinRes);
+    const guestId = ((await readJson(joinRes)).state as { yourId: string }).yourId;
+    const approved = await seatOp(
+      jsonReq(
+        `http://localhost/api/games/${created.gameId}/seats`,
+        { op: 'approve', playerId: guestId },
+        created.cookie
+      ),
+      ctx(created.gameId!)
+    );
+    expect(approved.status).toBe(200);
+
+    const ended = await hostOp(
+      jsonReq(`http://localhost/api/games/${created.gameId}/host`, { op: 'endGame' }, created.cookie),
+      ctx(created.gameId!)
+    );
+    expect(ended.status).toBe(200);
+    const endedState = (await readJson(ended)).state as { phase: string; endedReason: string };
+    expect(endedState.phase).toBe('ended');
+    expect(endedState.endedReason).toBe('host');
+
+    const left = await playerAction(
+      jsonReq(`http://localhost/api/games/${created.gameId}/action`, { move: 'leave' }, guestCookie),
+      ctx(created.gameId!)
+    );
+    expect(left.status).toBe(200);
+
+    const guestAgain = await playerAction(
+      jsonReq(`http://localhost/api/games/${created.gameId}/action`, { move: 'playAgain' }, guestCookie),
+      ctx(created.gameId!)
+    );
+    expect(guestAgain.status).toBe(400);
+    expect(await readJson(guestAgain)).toMatchObject({
+      error: { code: 'illegal-move', message: 'Only players at the table can rematch' },
+    });
+
+    const again = await playerAction(
+      jsonReq(`http://localhost/api/games/${created.gameId}/action`, { move: 'playAgain' }, created.cookie),
+      ctx(created.gameId!)
+    );
+    expect(again.status).toBe(200);
+    const rematch = (await readJson(again)).state as {
+      phase: string;
+      hosted: boolean;
+      players: Record<string, { status: string }>;
+    };
+    expect(rematch.phase).toBe('lobby');
+    expect(rematch.hosted).toBe(true);
+    expect(rematch.players[guestId].status).toBe('left');
+  });
+});
