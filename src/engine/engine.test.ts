@@ -692,11 +692,30 @@ describe('hosted rematch', () => {
     t.apply({ type: 'kick', byId: 'p0', playerId: 'p1' });
     t.apply({ type: 'endGame', byId: 'p0' });
     expectError(t.tryApply({ type: 'playAgain', playerId: botId }), 'illegal-move');
+    const kicked = t.tryApply({ type: 'playAgain', playerId: 'p1' });
+    expectError(kicked, 'illegal-move');
+    if (!kicked.ok) expect(kicked.error.message).toBe('Only players at the table can rematch');
     t.apply({ type: 'playAgain', playerId: 'p0' });
     expect(t.state.players['p1'].status).toBe('kicked');
     expect(t.state.seats[1]).toBeNull();
     expect(t.state.players[botId].status).toBe('seated');
     expect(t.stack(botId)).toBe(20);
+  });
+
+  it('a player who left cannot rematch; the seated host still can after endGame', () => {
+    const t = new Table(2, { config: { topUps: 0 } });
+    t.start();
+    expectError(t.tryApply({ type: 'playAgain', playerId: 'p0' }), 'bad-phase');
+    t.apply({ type: 'endGame', byId: 'p0' });
+    expect(t.state.endedReason).toBe('host');
+    t.apply({ type: 'leave', playerId: 'p1' });
+    const left = t.tryApply({ type: 'playAgain', playerId: 'p1' });
+    expectError(left, 'illegal-move');
+    expect(left.ok).toBe(false);
+    if (!left.ok) expect(left.error.message).toBe('Only players at the table can rematch');
+    t.apply({ type: 'playAgain', playerId: 'p0' });
+    expect(t.state.phase).toBe('lobby');
+    expect(t.state.players['p1'].status).toBe('left');
   });
 });
 
